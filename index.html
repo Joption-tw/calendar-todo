@@ -2650,6 +2650,78 @@ if (window.innerWidth < 520) switchMobTab('todo');
 })();
 </script>
 <div id="toastEl" class="toast-el"></div>
-<div style="text-align:center; padding:12px; font-size:0.65rem; color:rgba(255,255,255,0.25);">網頁版 v2.2</div>
+<!-- 匯出全部：只讀資料，不改任何儲存內容 -->
+<div style="text-align:center; padding:12px 12px 4px;"><button id="exportAllBtn" style="padding:12px 22px; font-size:1rem; border-radius:10px; border:1px solid rgba(255,255,255,0.35); background:rgba(255,255,255,0.12); color:#fff;">📤 匯出全部（行程、待辦、備忘錄）</button></div>
+<div id="exportBox" style="display:none; position:fixed; inset:0; z-index:99999; background:rgba(0,0,0,0.85); padding:16px; box-sizing:border-box;">
+  <div style="color:#fff; margin-bottom:8px;" id="exportMsg"></div>
+  <textarea id="exportText" readonly style="width:100%; height:70%; box-sizing:border-box; font-size:14px;"></textarea>
+  <div style="margin-top:10px;"><button id="exportCopy" style="padding:10px 18px; font-size:1rem;">複製</button> <button id="exportClose" style="padding:10px 18px; font-size:1rem;">關閉</button></div>
+</div>
+<script>
+(function(){
+  // 只讀：從畫面上現有的 evs / todos / memos 組成文字，不寫入任何儲存、不動資料格式
+  function buildExport(){
+    var L=[];
+    var keys=Object.keys(evs||{}).filter(function(k){return (evs[k]||[]).length;}).sort();
+    var n1=0; keys.forEach(function(k){n1+=evs[k].length;});
+    L.push('【行事曆行程】共 '+n1+' 筆');
+    keys.forEach(function(k){
+      evs[k].forEach(function(e){
+        var s=k+'　'+(e.title||'');
+        if(e.loc) s+='　地點：'+e.loc;
+        if(e.memo) s+='　備註：'+String(e.memo).replace(/\s*\n\s*/g,' / ');
+        if(e.images&&e.images.length) s+='　（有 '+e.images.length+' 張圖片，沒匯出）';
+        L.push(s);
+      });
+    });
+    var pend=(todos||[]).filter(function(t){return !t.done;}), done=(todos||[]).filter(function(t){return t.done;});
+    var pri={high:'高',mid:'中',low:'低'};
+    function td(t){
+      var s=(t.done?'[完成] ':'[待辦] ')+(t.text||'');
+      if(t.pri) s+='　重要度：'+(pri[t.pri]||t.pri);
+      if(t.created) s+='　建立：'+t.created;
+      if(t.images&&t.images.length) s+='　（有 '+t.images.length+' 張圖片，沒匯出）';
+      return s;
+    }
+    L.push('');
+    L.push('【待辦事項】共 '+(todos||[]).length+' 筆（未完成 '+pend.length+'、已完成 '+done.length+'）');
+    pend.concat(done).forEach(function(t){L.push(td(t));});
+    L.push('');
+    L.push('【備忘錄】共 '+(memos||[]).length+' 筆');
+    (memos||[]).forEach(function(m){
+      L.push('■ '+(m.title||'（無標題）')+(m.created?'　建立：'+m.created:'')+(m.updated&&m.updated!==m.created?'　更新：'+m.updated:''));
+      if(m.content) L.push(String(m.content));
+    });
+    return L.join('\n');
+  }
+  function openBox(msg,text){
+    document.getElementById('exportMsg').textContent=msg;
+    var ta=document.getElementById('exportText'); ta.value=text;
+    document.getElementById('exportBox').style.display='block';
+    ta.focus(); ta.select();
+  }
+  function copyText(text){
+    return new Promise(function(res,rej){
+      if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(res,rej);return;}
+      try{var ta=document.getElementById('exportText'); ta.value=text; document.getElementById('exportBox').style.display='block'; ta.focus(); ta.select(); ta.setSelectionRange(0,text.length); document.execCommand('copy')?res():rej();}catch(e){rej(e);}
+    });
+  }
+  document.getElementById('exportAllBtn').addEventListener('click',function(){
+    var text=buildExport();
+    copyText(text).then(function(){
+      openBox('已複製全部內容。直接貼到聊天裡就好；下面是內容預覽。',text);
+    },function(){
+      openBox('沒辦法自動複製。請長按下面的文字框 → 全選 → 拷貝。',text);
+    });
+  });
+  document.getElementById('exportCopy').addEventListener('click',function(){
+    var ta=document.getElementById('exportText'); ta.focus(); ta.select(); ta.setSelectionRange(0,ta.value.length);
+    try{document.execCommand('copy');}catch(e){}
+    if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).catch(function(){});
+  });
+  document.getElementById('exportClose').addEventListener('click',function(){document.getElementById('exportBox').style.display='none';});
+})();
+</script>
+<div style="text-align:center; padding:12px; font-size:0.65rem; color:rgba(255,255,255,0.25);">網頁版 v2.3</div>
 </body>
 </html>
