@@ -2562,6 +2562,7 @@ if (window.innerWidth < 520) switchMobTab('todo');
 <!-- ══ Firebase 雲端同步 ══ -->
 <script src="https://www.gstatic.com/firebasejs/10.12.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.1/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.1/firebase-auth-compat.js"></script>
 <script>
 (function(){
   const firebaseConfig = {
@@ -2578,31 +2579,67 @@ if (window.innerWidth < 520) switchMobTab('todo');
   const REF = 'shared';
   let ignoreRemote = false;
 
-  // 同步狀態顯示
-  // 同步狀態：顯示在 widget-bar 右側小圓點，不擋 Tab Bar
+  // 登入與同步狀態：雲端只有登入且有權限的帳號能讀寫（權限寫在資料庫規則，不寫在網頁）
+  const auth = firebase.auth();
+  const provider = new firebase.auth.GoogleAuthProvider();
   const syncDot = document.getElementById('syncDot');
-  db.ref('.info/connected').on('value', s => {
+  let connected = false, denied = false;
+
+  function renderState(){
+    const user = auth.currentUser;
     if (syncDot) {
-      syncDot.textContent = s.val() ? '☁' : '📴';
-      syncDot.title = s.val() ? '已同步' : '離線';
-      syncDot.style.color = s.val() ? 'rgba(100,220,100,0.85)' : 'rgba(255,160,50,0.9)';
+      let icon = '☁', title = '已同步（點一下可登出）', color = 'rgba(100,220,100,0.85)';
+      if (denied) { icon = '⛔'; title = '這個帳號沒權限（點一下可登出）'; color = 'rgba(255,90,90,0.95)'; }
+      else if (!user) { title = '未登入，只存在本機（點一下登入同步）'; color = 'rgba(170,170,170,0.8)'; }
+      else if (!connected) { icon = '📴'; title = '離線'; color = 'rgba(255,160,50,0.9)'; }
+      syncDot.textContent = icon; syncDot.title = title; syncDot.style.color = color;
     }
-  });
+    const btn = document.getElementById('loginBtn');
+    if (btn) btn.textContent = !user ? '🔒 登入同步' : (denied ? '⛔ 這個帳號沒權限（點此登出）' : '🔓 已登入（點此登出）');
+  }
+  function onDenied(err){
+    if (err && String(err.code || err.message).toUpperCase().indexOf('PERMISSION') >= 0) {
+      denied = true; renderState(); alert('這個帳號沒權限讀取雲端資料');
+    }
+  }
+  window.toggleLogin = function(){
+    if (auth.currentUser) {
+      if (confirm('要登出雲端同步嗎？本機資料會保留。')) auth.signOut();
+      return;
+    }
+    auth.signInWithPopup(provider).catch(err => {
+      if (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment') {
+        auth.signInWithRedirect(provider);
+      } else if (err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') {
+        alert('登入失敗：' + err.code);
+      }
+    });
+  };
+  auth.getRedirectResult().catch(err => alert('登入失敗：' + err.code));
+  if (syncDot) { syncDot.style.cursor = 'pointer'; syncDot.style.padding = '6px'; syncDot.addEventListener('click', ev => { ev.stopPropagation(); window.toggleLogin(); }); }
+  db.ref('.info/connected').on('value', s => { connected = !!s.val(); renderState(); });
 
   // 推送到 Firebase
   window.fbSaveTodos = function(){
+    if (!auth.currentUser || denied) return;  // 沒登入只存本機
     ignoreRemote = true;
-    db.ref(REF+'/todos').set(todos).then(()=>setTimeout(()=>{ignoreRemote=false;},1500)).catch(()=>{ignoreRemote=false;});
+    db.ref(REF+'/todos').set(todos).then(()=>setTimeout(()=>{ignoreRemote=false;},1500)).catch(err=>{ignoreRemote=false;onDenied(err);});
   };
   window.fbSaveEv = function(){
+    if (!auth.currentUser || denied) return;  // 沒登入只存本機
     ignoreRemote = true;
-    db.ref(REF+'/evs').set(evs).then(()=>setTimeout(()=>{ignoreRemote=false;},1500)).catch(()=>{ignoreRemote=false;});
+    db.ref(REF+'/evs').set(evs).then(()=>setTimeout(()=>{ignoreRemote=false;},1500)).catch(err=>{ignoreRemote=false;onDenied(err);});
   };
   window.fbSaveMemos = function(){
+    if (!auth.currentUser || denied) return;  // 沒登入只存本機
     ignoreRemote = true;
-    db.ref(REF+'/memos').set(memos).then(()=>setTimeout(()=>{ignoreRemote=false;},1500)).catch(()=>{ignoreRemote=false;});
+    db.ref(REF+'/memos').set(memos).then(()=>setTimeout(()=>{ignoreRemote=false;},1500)).catch(err=>{ignoreRemote=false;onDenied(err);});
   };
 
+  function detachRemote(){
+    db.ref(REF+'/todos').off(); db.ref(REF+'/evs').off(); db.ref(REF+'/memos').off();
+  }
+  function attachRemote(){
   // 監聽遠端變動（其他裝置更新時自動同步）
   db.ref(REF+'/todos').on('value', snap => {
     if(ignoreRemote) return;
@@ -2612,7 +2649,7 @@ if (window.innerWidth < 520) switchMobTab('todo');
       localStorage.setItem(TODO_KEY, JSON.stringify(todos));
       renderTodos();
     }
-  });
+  }, onDenied);
   db.ref(REF+'/evs').on('value', snap => {
     if(ignoreRemote) return;
     const d = snap.val();
@@ -2621,7 +2658,7 @@ if (window.innerWidth < 520) switchMobTab('todo');
       localStorage.setItem(EV_KEY, JSON.stringify(evs));
       renderCal();
     }
-  });
+  }, onDenied);
   db.ref(REF+'/memos').on('value', snap => {
     if(ignoreRemote) return;
     const d = snap.val();
@@ -2630,7 +2667,7 @@ if (window.innerWidth < 520) switchMobTab('todo');
       localStorage.setItem(MEMO_KEY, JSON.stringify(memos));
       renderMemos();
     }
-  });
+  }, onDenied);
 
   // 首次載入：從 Firebase 取資料，若雲端無資料則上傳本地資料
   db.ref(REF).once('value', snap => {
@@ -2646,12 +2683,19 @@ if (window.innerWidth < 520) switchMobTab('todo');
     if(d.evs){ evs=d.evs; localStorage.setItem(EV_KEY,JSON.stringify(evs)); changed=true; }
     if(d.memos){ memos=d.memos; localStorage.setItem(MEMO_KEY,JSON.stringify(memos)); changed=true; }
     if(changed){ renderTodos(); renderCal(); renderMemos(); }
+  }, onDenied);
+  }
+
+  auth.onAuthStateChanged(user => {
+    detachRemote(); denied = false; ignoreRemote = false;
+    if (user) attachRemote();
+    renderState();
   });
 })();
 </script>
 <div id="toastEl" class="toast-el"></div>
 <!-- 匯出全部：只讀資料，不改任何儲存內容 -->
-<div style="text-align:center; padding:12px 12px 4px;"><button id="exportAllBtn" style="padding:12px 22px; font-size:1rem; border-radius:10px; border:1px solid rgba(255,255,255,0.35); background:rgba(255,255,255,0.12); color:#fff;">📤 匯出全部（行程、待辦、備忘錄）</button></div>
+<div style="text-align:center; padding:12px 12px 4px;"><button id="exportAllBtn" style="padding:12px 22px; font-size:1rem; border-radius:10px; border:1px solid rgba(255,255,255,0.35); background:rgba(255,255,255,0.12); color:#fff;">📤 匯出全部（行程、待辦、備忘錄）</button> <button id="loginBtn" onclick="toggleLogin()" style="padding:12px 22px; font-size:1rem; border-radius:10px; border:1px solid rgba(255,255,255,0.35); background:rgba(255,255,255,0.12); color:#fff;">🔒 登入同步</button></div>
 <div id="exportBox" style="display:none; position:fixed; inset:0; z-index:99999; background:rgba(0,0,0,0.85); padding:16px; box-sizing:border-box;">
   <div style="color:#fff; margin-bottom:8px;" id="exportMsg"></div>
   <textarea id="exportText" readonly style="width:100%; height:70%; box-sizing:border-box; font-size:14px;"></textarea>
@@ -2722,6 +2766,6 @@ if (window.innerWidth < 520) switchMobTab('todo');
   document.getElementById('exportClose').addEventListener('click',function(){document.getElementById('exportBox').style.display='none';});
 })();
 </script>
-<div style="text-align:center; padding:12px; font-size:0.65rem; color:rgba(255,255,255,0.25);">網頁版 v2.3</div>
+<div style="text-align:center; padding:12px; font-size:0.65rem; color:rgba(255,255,255,0.25);">網頁版 v2.4</div>
 </body>
 </html>
